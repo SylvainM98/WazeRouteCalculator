@@ -689,6 +689,16 @@ class TestWRC():
             route = wrc.WazeRouteCalculator('From', 'To')
         assert route.start_coords["bounds"] == {}
 
+    def test_base_coords_invalid_missing_keys(self):
+        """base_coords without 'lat'/'lon' should raise WRCError."""
+        with pytest.raises(wrc.WRCError, match="base_coords must be a dict"):
+            wrc.WazeRouteCalculator('A', 'B', base_coords={"latitude": 52})
+
+    def test_base_coords_invalid_type(self):
+        """base_coords as non-dict should raise WRCError."""
+        with pytest.raises(wrc.WRCError, match="base_coords must be a dict"):
+            wrc.WazeRouteCalculator('A', 'B', base_coords=(52.52, 13.40))
+
     # ──────────────────────────────────────────────
     # get_route error cases
     # ──────────────────────────────────────────────

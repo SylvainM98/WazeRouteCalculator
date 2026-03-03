@@ -53,6 +53,9 @@ class WazeRouteCalculator(object):
         if region == 'NA':  # North America
             region = 'US'
         self.region = region
+        if base_coords is not None:
+            if not isinstance(base_coords, dict) or "lat" not in base_coords or "lon" not in base_coords:
+                raise WRCError("base_coords must be a dict with 'lat' and 'lon' keys")
         self.base_coords = base_coords
         self.vehicle_type = ''
         if vehicle_type and vehicle_type in self.VEHICLE_TYPES:
