@@ -43,7 +43,7 @@ class WazeRouteCalculator(object):
     }
     COORD_MATCH = re.compile(r'^([-+]?)([\d]{1,2})(((\.)(\d+)(,)))(\s*)(([-+]?)([\d]{1,3})((\.)(\d+))?)$')
 
-    def __init__(self, start_address, end_address, region='EU', vehicle_type='', avoid_toll_roads=False, avoid_subscription_roads=False, avoid_ferries=False, log_lvl=None):
+    def __init__(self, start_address, end_address, region='EU', vehicle_type='', avoid_toll_roads=False, avoid_subscription_roads=False, avoid_ferries=False, log_lvl=None, base_coords=None):
         self.log = logging.getLogger(__name__)
         self.log.addHandler(logging.NullHandler())
         if log_lvl:
@@ -53,6 +53,7 @@ class WazeRouteCalculator(object):
         if region == 'NA':  # North America
             region = 'US'
         self.region = region
+        self.base_coords = base_coords
         self.vehicle_type = ''
         if vehicle_type and vehicle_type in self.VEHICLE_TYPES:
             self.vehicle_type = vehicle_type.upper()
@@ -70,7 +71,9 @@ class WazeRouteCalculator(object):
         if self.already_coords(end_address):  # See if we have coordinates or address to resolve
             self.end_coords = self.coords_string_parser(end_address)
         else:
-            self.end_coords = self.address_to_coords(end_address)
+            # Use start coords as base for geocoding the end address,
+            # so that nearby results are preferred over distant matches.
+            self.end_coords = self.address_to_coords(end_address, near_coords=self.start_coords)
         self.log.debug('End coords: (%s, %s)', self.end_coords["lat"], self.end_coords["lon"])
 
     def already_coords(self, address):
@@ -85,10 +88,15 @@ class WazeRouteCalculator(object):
         lat, lon = coords.split(',')
         return {"lat": lat.strip(), "lon": lon.strip(), "bounds": {}}
 
-    def address_to_coords(self, address):
+    def address_to_coords(self, address, near_coords=None):
         """Convert address to coordinates"""
 
-        base_coords = self.BASE_COORDS[self.region]
+        if near_coords:
+            base_coords = {"lat": near_coords["lat"], "lon": near_coords["lon"]}
+        elif self.base_coords:
+            base_coords = self.base_coords
+        else:
+            base_coords = self.BASE_COORDS[self.region]
         get_cord = self.COORD_SERVERS[self.region]
         url_options = {
             "q": address,

@@ -540,3 +540,319 @@ class TestWRC():
             route = wrc.WazeRouteCalculator(from_address, to_address, avoid_subscription_roads=False)
             route.get_route()
         assert 'subscription=' in req.last_request.query
+
+    def test_base_coords_override(self):
+        from_address = 'From address'
+        to_address = 'To address'
+        custom_coords = {"lat": 52.52, "lon": 13.405}
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address, base_coords=custom_coords)
+        # The first geocoding call (start_address) should use custom base_coords
+        assert 'lat=52.52' in m.request_history[0].url
+        assert 'lon=13.405' in m.request_history[0].url
+
+    def test_near_coords_used_for_end_address(self):
+        from_address = 'From address'
+        to_address = 'To address'
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        # The second geocoding call (end_address) should use start_coords as near_coords
+        # start_coords resolved to lat=47.4979, lon=19.0402 from mock
+        assert 'lat=47.4979' in m.request_history[1].url
+        assert 'lon=19.0402' in m.request_history[1].url
+
+    def test_near_coords_overrides_base_coords(self):
+        from_address = 'From address'
+        to_address = 'To address'
+        custom_coords = {"lat": 52.52, "lon": 13.405}
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address, base_coords=custom_coords)
+        # First call uses base_coords (custom)
+        assert 'lat=52.52' in m.request_history[0].url
+        # Second call uses near_coords (start_coords), NOT base_coords
+        assert 'lat=47.4979' in m.request_history[1].url
+
+    def test_coords_input_skips_geocoding(self):
+        from_address = '47.497912,19.040235'
+        to_address = '47.687457,17.650397'
+        with requests_mock.mock() as m:
+            addr_query = m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        # No geocoding calls when coords are provided directly
+        assert not addr_query.called
+        assert route.start_coords["lat"] == '47.497912'
+        assert route.end_coords["lat"] == '47.687457'
+
+    # ──────────────────────────────────────────────
+    # Cross-tests: mixed coords/address inputs
+    # ──────────────────────────────────────────────
+
+    def test_start_coords_end_address(self):
+        """GPS start (no geocoding) + text end (geocoded with start as near_coords)."""
+        from_address = '52.520,13.405'
+        to_address = 'Test destination'
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        # Only 1 geocoding call (for end_address), start was parsed as coords
+        assert m.call_count == 1
+        assert route.start_coords["lat"] == '52.520'
+        # near_coords should be the parsed GPS coords from start
+        assert 'lat=52.520' in m.request_history[0].url
+        assert 'lon=13.405' in m.request_history[0].url
+
+    def test_start_address_end_coords(self):
+        """Text start (geocoded) + GPS end (no geocoding, no near_coords needed)."""
+        from_address = 'Start city'
+        to_address = '52.520,13.405'
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        # Only 1 geocoding call (for start_address), end was parsed as coords
+        assert m.call_count == 1
+        assert route.end_coords["lat"] == '52.520'
+
+    def test_start_coords_end_address_with_base_coords(self):
+        """GPS start + text end + base_coords: near_coords (start GPS) should win over base_coords."""
+        from_address = '52.520,13.405'
+        to_address = 'Test destination'
+        custom_coords = {"lat": 40.71, "lon": -74.00}
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address, base_coords=custom_coords)
+        # near_coords (start GPS) should be used, NOT base_coords
+        assert 'lat=52.520' in m.request_history[0].url
+        assert 'lat=40.71' not in m.request_history[0].url
+
+    # ──────────────────────────────────────────────
+    # already_coords edge cases
+    # ──────────────────────────────────────────────
+
+    def test_already_coords_negative_lat(self):
+        from_address = '-35.281,149.128'
+        to_address = '-33.868,151.209'
+        with requests_mock.mock() as m:
+            addr_query = m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        assert not addr_query.called
+        assert route.start_coords["lat"] == '-35.281'
+        assert route.end_coords["lon"] == '151.209'
+
+    def test_already_coords_positive_sign(self):
+        from_address = '+47.500,+19.040'
+        to_address = '+47.687,-17.650'
+        with requests_mock.mock() as m:
+            addr_query = m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        assert not addr_query.called
+
+    def test_already_coords_with_spaces(self):
+        from_address = '47.500, 19.040'
+        to_address = '47.687, 17.650'
+        with requests_mock.mock() as m:
+            addr_query = m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator(from_address, to_address)
+        assert not addr_query.called
+        assert route.start_coords["lon"] == '19.040'
+
+    def test_not_coords_plain_text(self):
+        route = wrc.WazeRouteCalculator.__new__(wrc.WazeRouteCalculator)
+        assert not route.already_coords("Test City, Country")
+        assert not route.already_coords("123 Main Street")
+        assert not route.already_coords("1234.56,78.90")  # lat > 99
+        assert not route.already_coords("")
+
+    def test_already_coords_integer_lon(self):
+        """Longitude without decimal part (e.g. '47.500,2')."""
+        route = wrc.WazeRouteCalculator.__new__(wrc.WazeRouteCalculator)
+        assert route.already_coords("47.500,2")
+
+    # ──────────────────────────────────────────────
+    # address_to_coords error cases
+    # ──────────────────────────────────────────────
+
+    def test_address_to_coords_empty_response(self):
+        """Empty JSON array from geocoding should raise WRCError."""
+        with pytest.raises(wrc.WRCError, match="Cannot get coords"):
+            with requests_mock.mock() as m:
+                m.get(self.address_req, text='[]')
+                route = wrc.WazeRouteCalculator('Nowhere', 'Nowhere2')
+
+    def test_address_to_coords_null_bounds(self):
+        """Geocoding response with null bounds should return empty dict for bounds."""
+        response_null_bounds = '[{"city":"Test","location":{"lat":51.5,"lon":-0.12},"bounds":null}]'
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=response_null_bounds)
+            route = wrc.WazeRouteCalculator('From', 'To')
+        assert route.start_coords["bounds"] == {}
+
+    # ──────────────────────────────────────────────
+    # get_route error cases
+    # ──────────────────────────────────────────────
+
+    def test_get_route_error_response(self):
+        """Waze returns an error field in JSON."""
+        error_response = '{"error":"No route found"}'
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            m.get(self.routing_req, text=error_response)
+            route = wrc.WazeRouteCalculator("A", "B")
+            with pytest.raises(wrc.WRCError, match="No route found"):
+                route.get_route()
+
+    def test_get_route_empty_response(self):
+        """Non-JSON response should raise WRCError('empty response')."""
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            m.get(self.routing_req, text='not json', status_code=200)
+            route = wrc.WazeRouteCalculator("A", "B")
+            with pytest.raises(wrc.WRCError, match="empty response"):
+                route.get_route()
+
+    def test_get_route_http_error(self):
+        """HTTP 500 should raise WRCError('empty response') via _check_response returning None."""
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            m.get(self.routing_req, text='Server Error', status_code=500)
+            route = wrc.WazeRouteCalculator("A", "B")
+            with pytest.raises(wrc.WRCError, match="empty response"):
+                route.get_route()
+
+    # ──────────────────────────────────────────────
+    # calc_all_routes_info error case
+    # ──────────────────────────────────────────────
+
+    def test_calc_all_routes_info_wrong_response(self):
+        """Missing 'results'/'result' key should raise WRCError('wrong response')."""
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator("A", "B")
+        route.get_route = mock.Mock(return_value=[{"routeType": ["Best"], "shortRouteName": "t1"}])
+        with pytest.raises(wrc.WRCError, match="wrong response"):
+            route.calc_all_routes_info()
+
+    # ──────────────────────────────────────────────
+    # Vehicle type edge cases
+    # ──────────────────────────────────────────────
+
+    def test_invalid_vehicle_type_ignored(self):
+        """Unknown vehicle type should be silently ignored."""
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            req = m.get(self.routing_req, text=self.routing_response)
+            route = wrc.WazeRouteCalculator('A', 'B', vehicle_type='BICYCLE')
+            route.get_route()
+        assert route.vehicle_type == ''
+        assert 'vehicletype' not in req.last_request.query
+
+    def test_vehicle_type_taxi(self):
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            req = m.get(self.routing_req, text=self.routing_response)
+            route = wrc.WazeRouteCalculator('A', 'B', vehicle_type='TAXI')
+            route.get_route()
+        assert 'vehicletype=taxi' in req.last_request.query
+
+    # ──────────────────────────────────────────────
+    # Region tests (IL, AU)
+    # ──────────────────────────────────────────────
+
+    def test_region_il(self):
+        il_address_req = self.waze_url + "il-SearchServer/mozi"
+        il_routing_req = "https://routing-livemap-il.waze.com/RoutingManager/routingRequest"
+        with requests_mock.mock() as m:
+            m.get(il_address_req, text=self.address_to_coords_response)
+            req = m.get(il_routing_req, text=self.routing_response)
+            route = wrc.WazeRouteCalculator('A', 'B', region='IL')
+            route.get_route()
+        assert route.region == 'IL'
+        assert req.called
+
+    def test_region_au(self):
+        au_address_req = self.waze_url + "row-SearchServer/mozi"
+        au_routing_req = "https://routing-livemap-row.waze.com/RoutingManager/routingRequest"
+        with requests_mock.mock() as m:
+            m.get(au_address_req, text=self.address_to_coords_response)
+            req = m.get(au_routing_req, text=self.routing_response)
+            route = wrc.WazeRouteCalculator('A', 'B', region='AU')
+            route.get_route()
+        assert route.region == 'AU'
+        # AU should use AU base coords (lat=-35.281), not EU
+        assert 'lat=-35.281' in m.request_history[0].url
+
+    # ──────────────────────────────────────────────
+    # _check_response edge cases
+    # ──────────────────────────────────────────────
+
+    def test_check_response_ok_valid_json(self):
+        resp = mock.Mock()
+        resp.ok = True
+        resp.json.return_value = {"response": {"results": []}}
+        assert wrc.WazeRouteCalculator._check_response(resp) == {"response": {"results": []}}
+
+    def test_check_response_ok_invalid_json(self):
+        resp = mock.Mock()
+        resp.ok = True
+        resp.json.side_effect = ValueError("No JSON")
+        assert wrc.WazeRouteCalculator._check_response(resp) is None
+
+    def test_check_response_not_ok(self):
+        resp = mock.Mock()
+        resp.ok = False
+        assert wrc.WazeRouteCalculator._check_response(resp) is None
+
+    # ──────────────────────────────────────────────
+    # WRCError
+    # ──────────────────────────────────────────────
+
+    def test_wrc_error_str(self):
+        err = wrc.WRCError("test error message")
+        assert str(err) == "test error message"
+        assert err.message == "test error message"
+
+    # ──────────────────────────────────────────────
+    # calc_route_info with time_delta
+    # ──────────────────────────────────────────────
+
+    def test_calc_route_info_with_time_delta(self):
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            route = wrc.WazeRouteCalculator("A", "B")
+        route_mock = mock.Mock(return_value={"results": [{"length": 1000, "crossTime": 120}]})
+        route.get_route = route_mock
+        route.calc_route_info(time_delta=300)
+        route_mock.assert_called_with(1, 300)
+
+    # ──────────────────────────────────────────────
+    # Full integration: base_coords + routing
+    # ──────────────────────────────────────────────
+
+    def test_full_route_with_base_coords(self):
+        """End-to-end: custom base_coords -> geocoding -> routing -> calc."""
+        custom_coords = {"lat": 52.52, "lon": 13.405}
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            m.get(self.routing_req, text=self.routing_response)
+            route = wrc.WazeRouteCalculator("Start city", "End city", base_coords=custom_coords)
+            time, dist = route.calc_route_info()
+        assert time == 1.0
+        assert dist == 0.4
+        # Verify base_coords was used for first geocoding call
+        assert 'lat=52.52' in m.request_history[0].url
+
+    def test_full_route_coords_to_address(self):
+        """End-to-end: GPS start + text end -> only 1 geocoding call using start GPS as near_coords."""
+        with requests_mock.mock() as m:
+            m.get(self.address_req, text=self.address_to_coords_response)
+            m.get(self.routing_req, text=self.routing_response)
+            route = wrc.WazeRouteCalculator("52.520,13.405", "End city")
+            time, dist = route.calc_route_info()
+        assert time == 1.0
+        assert dist == 0.4
+        # Only 1 geocoding + 1 routing = 2 total requests
+        assert m.call_count == 2
+        # Geocoding used start GPS as near_coords
+        assert 'lat=52.520' in m.request_history[0].url
